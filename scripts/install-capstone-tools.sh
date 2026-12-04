@@ -285,6 +285,17 @@ install_tool() {
 
 install_docker() {
   local pkgs=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
+  # RHEL can ship a "docker" command that is really Podman (the podman-docker package).
+  # The labs need Docker CE (Compose plugin, BuildKit, the Docker daemon k3d talks to),
+  # so treat the shim as "Docker not installed" and replace it.
+  if command -v docker >/dev/null 2>&1 && docker --version 2>/dev/null | grep -qi podman; then
+    warn "docker: the 'docker' command is Podman's compatibility shim ($(docker --version 2>/dev/null)). Replacing it with Docker CE."
+    case "$PKG" in
+      dnf) dnf remove -y podman-docker || return 1 ;;
+      apt) DEBIAN_FRONTEND=noninteractive apt-get remove -y -qq podman-docker || return 1 ;;
+    esac
+    hash -r
+  fi
   if command -v docker >/dev/null 2>&1; then
     if [ "$UPGRADE_DOCKER" -eq 0 ]; then
       log "docker: already installed ($(docker --version)), skipping."
@@ -312,7 +323,8 @@ install_docker() {
       fi
       # podman-docker provides a "docker" command that conflicts with docker-ce.
       dnf remove -y podman-docker >/dev/null 2>&1 || true
-      dnf install -y "${pkgs[@]}" || return 1
+      # --allowerasing lets dnf remove runc, which conflicts with containerd.io; Podman itself can stay.
+      dnf install -y --allowerasing "${pkgs[@]}" || return 1
       ;;
     apt)
       local codename
